@@ -16,11 +16,11 @@ public class ComboMission implements Mission {
     }
 
     @Override
-    public boolean isCompleted() { return progress >= requiredCount; }
+    public int progress() { return progress; }
 
     @Override
-    public String getText() {
-        int p = Math.min(progress, requiredCount);
-        return "Сделать COMBO " + requiredCount + " раз (x" + (requiredDepth + 1) + "+) (" + p + "/" + requiredCount + ")";
-    }
+    public int required() { return requiredCount; }
+
+    @Override
+    public String objective() { return "Каскад x" + (requiredDepth + 1) + "+"; }
 }

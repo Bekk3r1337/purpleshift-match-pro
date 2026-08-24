@@ -1,19 +1,31 @@
 package purpleshift.core;
 
-import java.util.EnumMap;
 import java.util.Map;
 
 public interface Mission {
-
-    // removedCount: сколько каких тайлов реально удалили (по факту)
     default void onTilesRemoved(Map<TileType, Integer> removedCount) {}
-
-    // какие спец-тайлы создали (за матч 4/5 или T/L)
     default void onSpecialCreated(TileType specialType) {}
-
-    // depth: 0 = не комбо, 1 = первое комбо, 2+ = ультра
     default void onCombo(int depth) {}
+    default void onObstaclesCleared(Map<ObstacleType, Integer> cleared) {}
+    default void onDelivered(int count) {}
+    default void onScoreChanged(int score) {}
 
-    boolean isCompleted();
-    String getText(); // “Удалить 20 GOFRA (12/20)”
+    int progress();
+    int required();
+    String objective();
+
+    default boolean isCompleted() { return progress() >= required(); }
+
+    default double completionRatio() {
+        return Math.min(1.0, (double) progress() / Math.max(1, required()));
+    }
+
+    default String getText() {
+        int value = Math.min(progress(), required());
+        int filled = (int) Math.round(completionRatio() * 10);
+        StringBuilder bar = new StringBuilder("[");
+        for (int i = 0; i < 10; i++) bar.append(i < filled ? "■" : "□");
+        bar.append("] ").append(value).append('/').append(required());
+        return (isCompleted() ? "✅ " : "") + objective() + "  " + bar;
+    }
 }

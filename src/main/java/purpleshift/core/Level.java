@@ -2,20 +2,20 @@ package purpleshift.core;
 
 import java.util.List;
 
-public class Level {
-    private final int moves;
+public final class Level {
+    private final LevelDefinition definition;
     private final List<Mission> missions;
 
-    public Level(int moves, List<Mission> missions) {
-        this.moves = moves;
-        this.missions = missions;
+    public Level(LevelDefinition definition) {
+        this.definition = definition;
+        this.missions = definition.missions().stream().map(MissionSpec::create).toList();
     }
 
-    public int getMoves() { return moves; }
+    public LevelDefinition definition() { return definition; }
+    public int getMoves() { return definition.moves(); }
     public List<Mission> getMissions() { return missions; }
-
-    public boolean isCompleted() {
-        for (Mission m : missions) if (!m.isCompleted()) return false;
-        return true;
+    public boolean isCompleted() { return missions.stream().allMatch(Mission::isCompleted); }
+    public double completionRatio() {
+        return missions.stream().mapToDouble(Mission::completionRatio).average().orElse(0);
     }
 }

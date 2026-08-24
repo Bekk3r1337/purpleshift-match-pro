@@ -17,6 +17,8 @@ public class Achievement {
         unlocked = true;
     }
 
+    public void setUnlocked(boolean unlocked) { this.unlocked = unlocked; }
+
     public boolean isUnlocked() {
         return unlocked;
     }
