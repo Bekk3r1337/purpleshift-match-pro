@@ -16,11 +16,11 @@ public class CreateSpecialMission implements Mission {
     }
 
     @Override
-    public boolean isCompleted() { return progress >= required; }
+    public int progress() { return progress; }
 
     @Override
-    public String getText() {
-        int p = Math.min(progress, required);
-        return "Создать " + required + " " + special + " (" + p + "/" + required + ")";
-    }
+    public int required() { return required; }
+
+    @Override
+    public String objective() { return "Создать: " + special.displayName(); }
 }

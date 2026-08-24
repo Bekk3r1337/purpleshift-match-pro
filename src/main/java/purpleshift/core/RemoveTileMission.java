@@ -18,46 +18,11 @@ public class RemoveTileMission implements Mission {
     }
 
     @Override
-    public boolean isCompleted() { return progress >= required; }
+    public int progress() { return progress; }
+
     @Override
+    public int required() { return required; }
 
-    public String getText() {
-
-        String name = prettyName(target);
-        String bar = progressBar(progress, required);
-
-        if (isCompleted()) {
-            return "✅ Удалить " + name + "  " + bar;
-        }
-
-        return "Удалить " + name + "  " + bar;
-    }
-
-    private String progressBar(int value, int max) {
-
-        int total = 10;
-        int filled = (int)((double)value / max * total);
-
-        StringBuilder sb = new StringBuilder("[");
-        for (int i = 0; i < total; i++) {
-            sb.append(i < filled ? "■" : "□");
-        }
-
-        sb.append("] ").append(value).append("/").append(max);
-
-        return sb.toString();
-    }
-
-    private String prettyName(TileType type) {
-        return switch (type) {
-            case GOFRA -> "гофру";
-            case BARCODE -> "штрихкоды";
-            case VEST -> "жилеты";
-            case PURPLE_BOX -> "фиолетовые коробки";
-            case ROHLYA -> "рохли";
-            case FORM -> "форму";
-            default -> type.name().toLowerCase();
-        };
-    }
+    @Override
+    public String objective() { return "Убрать: " + target.displayName(); }
 }
-

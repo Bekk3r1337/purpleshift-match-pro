@@ -1,1 +1,1 @@
-rootProject.name = "match3"
+rootProject.name = "purpleshift-match-pro"

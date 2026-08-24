@@ -19,3 +19,9 @@ target/
 
 # Local configs
 *.local
+
+# Local save data
+purpleshift_save.properties
+save-v2.properties
+*.bak
+*.tmp
