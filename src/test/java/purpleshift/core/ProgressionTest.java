@@ -44,10 +44,69 @@ class ProgressionTest {
     @Test
     void campaignContainsSequentialAuthoredZonesAndBosses() {
         List<LevelDefinition> levels = CampaignFactory.createCampaign();
-        assertEquals(30, levels.size());
+        assertEquals(60, levels.size());
         for (int i = 0; i < levels.size(); i++) assertEquals(i + 1, levels.get(i).number());
-        assertTrue(levels.stream().map(LevelDefinition::zone).distinct().count() >= 6);
+        assertTrue(levels.stream().map(LevelDefinition::zone).distinct().count() >= 12);
         assertTrue(levels.stream().flatMap(level -> level.missions().stream()).anyMatch(spec -> spec.kind() == MissionSpec.Kind.DELIVERY));
         assertTrue(levels.stream().flatMap(level -> level.missions().stream()).anyMatch(spec -> spec.kind() == MissionSpec.Kind.BOSS));
+        assertTrue(levels.stream().flatMap(level -> level.obstacles().stream()).anyMatch(plan -> plan.type() == ObstacleType.PORTAL));
+        assertTrue(levels.stream().flatMap(level -> level.obstacles().stream()).anyMatch(plan -> plan.type() == ObstacleType.TAPE_GENERATOR));
+        assertTrue(levels.stream().flatMap(level -> level.obstacles().stream()).anyMatch(plan -> plan.type() == ObstacleType.TRASH_COMPACTOR));
+    }
+
+    @Test
+    void perfectRewardCanOnlyBeClaimedOnce() {
+        GameProgress progress = new GameProgress();
+        progress.recordVictory(1, 2000, 20, 0, false, false, 3);
+        int credits = progress.supplyCredits();
+        int hammers = progress.boosterCount(BoosterType.HAMMER);
+        progress.recordVictory(1, 2500, 20, 0, false, false, 3);
+        assertEquals(credits + 75, progress.supplyCredits());
+        assertEquals(hammers, progress.boosterCount(BoosterType.HAMMER));
+        assertEquals(1, progress.perfectLevels());
+    }
+
+    @Test
+    void baseUpgradesRoutesAndThemesUsePersistentEconomy() {
+        GameProgress progress = new GameProgress();
+        progress.setSupplyCredits(1000);
+        assertTrue(progress.purchaseBaseUpgrade(BaseUpgrade.CONTROL_ROOM));
+        assertEquals(1, progress.baseLevel(BaseUpgrade.CONTROL_ROOM));
+        progress.addRoutePoint(StoryRoute.PEOPLE);
+        progress.addRoutePoint(StoryRoute.PEOPLE);
+        progress.addRoutePoint(StoryRoute.STORM);
+        assertEquals(StoryRoute.PEOPLE, progress.dominantRoute());
+        assertTrue(progress.unlockTheme(CosmeticTheme.NIGHT_SHIFT));
+        progress.setSelectedTheme(CosmeticTheme.NIGHT_SHIFT);
+        assertEquals(CosmeticTheme.NIGHT_SHIFT, progress.selectedTheme());
+    }
+
+    @Test
+    void challengeGenerationIsStableForSameDate() {
+        java.time.LocalDate date = java.time.LocalDate.of(2026, 8, 24);
+        LevelDefinition first = WeeklyChallengeFactory.create(date);
+        LevelDefinition second = WeeklyChallengeFactory.create(date);
+        assertEquals(first, second);
+        assertEquals(ExpeditionFactory.create(date, 4), ExpeditionFactory.create(date, 4));
+    }
+
+    @Test
+    void everyCampaignDefinitionBuildsAPlayableBoard() {
+        for (LevelDefinition level : CampaignFactory.createCampaign()) {
+            Board board = new Board(8, 8, level.number() * 97L);
+            board.configure(level);
+            assertTrue(board.hasPossibleMoves(), "Уровень " + level.number());
+            assertTrue(board.findMatches().remove().isEmpty(), "Стартовый каскад на уровне " + level.number());
+        }
+    }
+
+    @Test
+    void routeChoiceChangesLateLevelRules() {
+        LevelDefinition base = CampaignFactory.createCampaign().get(38);
+        LevelDefinition order = RouteVariantFactory.apply(base, StoryRoute.ORDER);
+        LevelDefinition storm = RouteVariantFactory.apply(base, StoryRoute.STORM);
+        assertNotEquals(order.modifier(), storm.modifier());
+        assertTrue(order.story().contains("Порядка"));
+        assertTrue(storm.story().contains("Шторма"));
     }
 }

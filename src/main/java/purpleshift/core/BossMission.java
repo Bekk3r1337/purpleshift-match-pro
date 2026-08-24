@@ -18,5 +18,10 @@ public final class BossMission implements Mission {
     @Override public void onSpecialCreated(TileType specialType) { damage += 4; }
     @Override public int progress() { return damage; }
     @Override public int required() { return required; }
-    @Override public String objective() { return "Остановить: " + bossName; }
+    public int phase() {
+        if (damage * 3 < required) return 1;
+        if (damage * 3 < required * 2) return 2;
+        return 3;
+    }
+    @Override public String objective() { return "Остановить: " + bossName + " - фаза " + phase() + "/3"; }
 }

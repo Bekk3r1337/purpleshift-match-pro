@@ -11,8 +11,10 @@ final class AudioManager {
     private MediaPlayer music;
     private AudioClip swap;
     private AudioClip match;
+    private double sfxVolume = 1.0;
 
     void load(GameProgress progress) {
+        sfxVolume = progress.sfxVolume();
         try {
             URL resource = AudioManager.class.getResource("/audio/background.mp3");
             if (resource != null) {
@@ -42,6 +44,7 @@ final class AudioManager {
     }
 
     void applySettings(GameProgress progress) {
+        sfxVolume = progress.sfxVolume();
         if (music != null) music.setVolume(progress.musicEnabled() ? progress.musicVolume() : 0);
         if (swap != null) swap.setVolume(progress.sfxVolume());
         if (match != null) match.setVolume(progress.sfxVolume());
@@ -49,5 +52,7 @@ final class AudioManager {
 
     void playSwap() { if (swap != null) swap.play(); }
     void playMatch() { if (match != null) match.play(); }
+    void playExplosion() { if (match != null) match.play(sfxVolume, 0, 0.72, 0, 5); }
+    void playAchievement() { if (match != null) match.play(sfxVolume, 0, 1.6, 0, 10); }
     void dispose() { if (music != null) music.dispose(); }
 }

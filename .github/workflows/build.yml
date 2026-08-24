@@ -37,11 +37,16 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: gradle
-      - name: Test and build EXE
-        run: .\gradlew.bat clean test packageWindows --no-daemon
-      - name: Upload Windows installer
+      - name: Test and build Windows packages
+        run: .\gradlew.bat clean test packageWindows packageWindowsPortable --no-daemon
+      - name: Smoke test packaged application
+        shell: pwsh
+        run: '& ".\build\portable-image\PurpleShift Match PRO\PurpleShift Match PRO.exe" --diagnostics'
+      - name: Upload Windows installer and portable build
         uses: actions/upload-artifact@v4
         with:
           name: PurpleShift-Match-PRO-Windows
-          path: build/installer/*.exe
+          path: |
+            build/installer/*.exe
+            build/portable/*.zip
           if-no-files-found: error

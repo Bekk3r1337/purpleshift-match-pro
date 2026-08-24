@@ -23,5 +23,8 @@ target/
 # Local save data
 purpleshift_save.properties
 save-v2.properties
+save-v3.properties
+*.damaged-*
+*.pslevel
 *.bak
 *.tmp

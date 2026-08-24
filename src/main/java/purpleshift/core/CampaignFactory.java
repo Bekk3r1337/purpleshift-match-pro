@@ -135,13 +135,92 @@ public final class CampaignFactory {
                 "Подготовь финальную партию и набери рекорд.",
                 "Ворота открываются прямо в фиолетовое небо.",
                 List.of(delivery(5), score(2300), special(TileType.BOMB, 2)), plans(ObstacleType.TAPE, 10, 1), 5, LevelModifier.PURPLE_STORM));
-        levels.add(level(30, "Сердце Фиолетового Шторма", "Сердце Шторма", 27,
-                "Финальная смена. Используй всё, чему научился.",
-                "Шторм обращается к тебе по имени. Осталось решить, кто завершит смену.",
+        levels.add(level(30, "Первое Сердце Шторма", "Сердце Шторма", 27,
+                "Заверши первый цикл и открой маршрут в неизвестные склады.",
+                "Шторм обращается к тебе по имени, а за его сердцем открывается архив ещё тридцати смен.",
                 List.of(boss("Сердце Шторма", 190), remove(TileType.PURPLE_CORE, 18), combo(2, 2)),
                 concat(plans(ObstacleType.ICE, 8, 2), plans(ObstacleType.LOCK, 6, 1), plans(ObstacleType.CONVEYOR_RIGHT, 16, 1)), 0, LevelModifier.PURPLE_STORM));
 
+        addExpansion(levels);
+
         return List.copyOf(levels);
+    }
+
+    private static void addExpansion(List<LevelDefinition> levels) {
+        String[][] chapters = {
+                {"Архив Шторма", "Архивный маршрут", "Старые накладные ведут в смены, которых никто не помнит."},
+                {"Транзитный узел", "Маршрут без адреса", "Порталы соединяют склады из разных версий комплекса."},
+                {"Склад Зеркал", "Зеркальная накладная", "Каждая коробка имеет копию, но только одна из них настоящая."},
+                {"Нулевая зона", "Протокол Ноль", "Диспетчерская блокирует сектора и стирает данные сотрудников."},
+                {"Цитадель диспетчера", "Последний приказ", "Источник аварийных команд находится за стеной терминалов."},
+                {"За пределами смены", "Внешний склад", "Маршрут выходит за границы карты и приводит к финальному выбору."}
+        };
+        TileType[] targets = {TileType.GOFRA, TileType.BARCODE, TileType.VEST, TileType.FORM, TileType.BARCODE, TileType.PURPLE_BOX};
+        for (int chapter = 0; chapter < chapters.length; chapter++) {
+            String zone = chapters[chapter][0];
+            for (int step = 1; step <= 5; step++) {
+                int number = 31 + chapter * 5 + step - 1;
+                TileType target = targets[chapter];
+                String title = step == 5 ? bossTitle(chapter) : chapters[chapter][1] + " " + step;
+                int moves = 22 + chapter / 2 + (step == 5 ? 3 : 0);
+                List<MissionSpec> missions;
+                List<ObstaclePlan> obstacles;
+                int deliveries = 0;
+                LevelModifier modifier = switch (chapter) {
+                    case 0 -> LevelModifier.NIGHT_SHIFT;
+                    case 1 -> LevelModifier.PROCEDURAL_RIFT;
+                    case 2 -> LevelModifier.STORM_SURGE;
+                    case 3 -> LevelModifier.LOCKDOWN;
+                    case 4 -> LevelModifier.BOSS_SHIFT;
+                    default -> LevelModifier.PROCEDURAL_RIFT;
+                };
+                switch (step) {
+                    case 1 -> {
+                        missions = List.of(remove(target, 18 + chapter * 2), score(1500 + chapter * 180));
+                        obstacles = plans(ObstacleType.UNSTABLE_CELL, 6 + chapter, 1);
+                    }
+                    case 2 -> {
+                        deliveries = 3 + chapter / 2;
+                        missions = List.of(delivery(deliveries), obstacle(ObstacleType.TAPE_GENERATOR, 2));
+                        obstacles = concat(plans(ObstacleType.TAPE_GENERATOR, 2, 2), plans(ObstacleType.TAPE, 5 + chapter, 1));
+                    }
+                    case 3 -> {
+                        missions = List.of(score(1800 + chapter * 220), combo(2, 2));
+                        obstacles = concat(plans(ObstacleType.PORTAL, 2, 1), plans(ObstacleType.ICE, 5 + chapter, 2));
+                    }
+                    case 4 -> {
+                        missions = List.of(obstacle(ObstacleType.TRASH_COMPACTOR, 3), special(TileType.BOMB, 2), remove(target, 14));
+                        obstacles = concat(plans(ObstacleType.TRASH_COMPACTOR, 3, 3), plans(ObstacleType.UNSTABLE_CELL, 5, 1));
+                    }
+                    default -> {
+                        missions = List.of(boss(bossTitle(chapter), 160 + chapter * 25), combo(2, 2), score(2100 + chapter * 250));
+                        obstacles = concat(plans(ObstacleType.PORTAL, 2, 1), plans(ObstacleType.TRASH_COMPACTOR, 3, 3),
+                                plans(ObstacleType.TAPE_GENERATOR, 2, 2));
+                    }
+                }
+                levels.add(level(number, title, zone, moves,
+                        chapters[chapter][2], storyFor(number, chapter, step), missions, obstacles, deliveries, modifier));
+            }
+        }
+    }
+
+    private static String bossTitle(int chapter) {
+        return switch (chapter) {
+            case 0 -> "Архивариус Шторма";
+            case 1 -> "Портальный диспетчер";
+            case 2 -> "Зеркальная смена";
+            case 3 -> "Протокол Ноль";
+            case 4 -> "Диспетчер Ноль";
+            default -> "Склад за пределами смены";
+        };
+    }
+
+    private static String storyFor(int number, int chapter, int step) {
+        if (number == 35) return "Мира просит сохранить архив, а Диспетчер требует уничтожить его. Первый выбор изменит маршрут.";
+        if (number == 45) return "В зеркале осталась другая смена. Можно спасти её, закрыть или принять её силу.";
+        if (number == 55) return "Диспетчер Ноль предлагает завершить Шторм ценой всей ночной смены.";
+        if (number == 60) return "Три маршрута сходятся у последней накладной. Финал зависит от сделанных решений.";
+        return "Смена " + number + ". Сектор " + (chapter + 1) + " меняет конфигурацию после каждого приказа " + step + ".";
     }
 
     private static LevelDefinition level(int number, String title, String zone, int moves,

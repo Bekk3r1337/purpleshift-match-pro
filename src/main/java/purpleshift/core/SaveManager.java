@@ -3,27 +3,40 @@ package purpleshift.core;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.StringReader;
+import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Properties;
 import java.util.Set;
+import java.util.TreeMap;
 
 public final class SaveManager {
-    private static final String VERSION = "2";
+    private static final String VERSION = "3";
     private static final String OVERRIDE_PROPERTY = "purpleshift.save.path";
 
     private SaveManager() {}
 
     public static GameProgress loadProgress() {
         Path path = savePath();
-        if (Files.exists(path)) return load(path);
+        if (Files.exists(path)) return loadRecovering(path);
+        Path previous = path.resolveSibling("save-v2.properties");
+        if (Files.exists(previous)) {
+            GameProgress upgraded = load(previous);
+            saveProgress(upgraded);
+            RuntimeDiagnostics.log("Сохранение v2 перенесено в v3");
+            return upgraded;
+        }
         GameProgress migrated = migrateLegacy();
         saveProgress(migrated);
         return migrated;
@@ -31,21 +44,75 @@ public final class SaveManager {
 
     public static void saveProgress(GameProgress progress) { save(savePath(), progress); }
 
+    public static String exportPayload(GameProgress progress) {
+        Properties properties = writeProperties(progress);
+        properties.setProperty("integrity.checksum", checksum(properties));
+        try {
+            StringWriter output = new StringWriter();
+            properties.store(output, "PurpleShift Match PRO cloud save v" + VERSION);
+            return output.toString();
+        } catch (IOException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    public static GameProgress importPayload(String payload) {
+        if (payload == null || payload.isBlank()) throw new IllegalArgumentException("Пустое облачное сохранение");
+        try {
+            Properties properties = new Properties();
+            properties.load(new StringReader(payload));
+            verifyChecksum(properties);
+            GameProgress progress = new GameProgress();
+            readProperties(properties, progress);
+            return progress;
+        } catch (IOException error) {
+            throw new IllegalArgumentException("Некорректное облачное сохранение", error);
+        }
+    }
+
     public static Path savePath() {
         String override = System.getProperty(OVERRIDE_PROPERTY);
         if (override != null && !override.isBlank()) return Path.of(override);
-        return Path.of(System.getProperty("user.home"), ".purpleshift", "save-v2.properties");
+        return Path.of(System.getProperty("user.home"), ".purpleshift", "save-v3.properties");
+    }
+
+    static GameProgress loadRecovering(Path path) {
+        try {
+            return loadStrict(path);
+        } catch (IOException | RuntimeException primaryError) {
+            RuntimeDiagnostics.logError("Основное сохранение повреждено", primaryError);
+            Path backup = path.resolveSibling(path.getFileName() + ".bak");
+            if (Files.exists(backup)) {
+                try {
+                    GameProgress recovered = loadStrict(backup);
+                    Path damaged = path.resolveSibling(path.getFileName() + ".damaged-" + System.currentTimeMillis());
+                    if (Files.exists(path)) Files.move(path, damaged, StandardCopyOption.REPLACE_EXISTING);
+                    Files.copy(backup, path, StandardCopyOption.REPLACE_EXISTING);
+                    RuntimeDiagnostics.log("Прогресс автоматически восстановлен из резервной копии");
+                    return recovered;
+                } catch (IOException | RuntimeException backupError) {
+                    RuntimeDiagnostics.logError("Резервная копия также повреждена", backupError);
+                }
+            }
+            return new GameProgress();
+        }
     }
 
     static GameProgress load(Path path) {
-        GameProgress progress = new GameProgress();
-        Properties properties = new Properties();
-        try (InputStream input = Files.newInputStream(path)) {
-            properties.load(input);
-            readProperties(properties, progress);
+        try {
+            return loadStrict(path);
         } catch (IOException | RuntimeException error) {
             System.err.println("PurpleShift: save could not be loaded: " + error.getMessage());
+            return new GameProgress();
         }
+    }
+
+    private static GameProgress loadStrict(Path path) throws IOException {
+        Properties properties = new Properties();
+        try (InputStream input = Files.newInputStream(path)) { properties.load(input); }
+        verifyChecksum(properties);
+        GameProgress progress = new GameProgress();
+        readProperties(properties, progress);
         return progress;
     }
 
@@ -54,6 +121,7 @@ public final class SaveManager {
             Path parent = path.toAbsolutePath().getParent();
             if (parent != null) Files.createDirectories(parent);
             Properties properties = writeProperties(progress);
+            properties.setProperty("integrity.checksum", checksum(properties));
             Path temp = path.resolveSibling(path.getFileName() + ".tmp");
             Path backup = path.resolveSibling(path.getFileName() + ".bak");
             try (OutputStream output = Files.newOutputStream(temp)) {
@@ -79,6 +147,20 @@ public final class SaveManager {
         out.setProperty("settings.sfxVolume", Double.toString(p.sfxVolume()));
         out.setProperty("settings.musicEnabled", Boolean.toString(p.musicEnabled()));
         out.setProperty("settings.fullscreen", Boolean.toString(p.fullscreen()));
+        out.setProperty("settings.animationSpeed", Double.toString(p.animationSpeed()));
+        out.setProperty("settings.reducedMotion", Boolean.toString(p.reducedMotion()));
+        out.setProperty("settings.screenShake", Boolean.toString(p.screenShake()));
+        out.setProperty("settings.colorblind", Boolean.toString(p.colorblindMode()));
+        out.setProperty("settings.highContrast", Boolean.toString(p.highContrast()));
+        out.setProperty("settings.tutorialCompleted", Boolean.toString(p.tutorialCompleted()));
+        out.setProperty("settings.autoHintSeconds", Integer.toString(p.autoHintSeconds()));
+        out.setProperty("profile.alias", p.playerAlias());
+        out.setProperty("profile.id", p.playerId());
+        out.setProperty("story.ending", p.selectedEnding());
+        out.setProperty("meta.supplyCredits", Integer.toString(p.supplyCredits()));
+        out.setProperty("stats.endlessBest", Integer.toString(p.endlessBest()));
+        out.setProperty("cosmetic.selected", p.selectedTheme().name());
+        out.setProperty("cosmetic.unlocked", p.unlockedThemes().stream().map(Enum::name).sorted().reduce((a, b) -> a + "," + b).orElse("CLASSIC"));
 
         for (BoosterType type : BoosterType.values()) {
             out.setProperty("booster." + type.name(), Integer.toString(p.boosterCount(type)));
@@ -86,13 +168,27 @@ public final class SaveManager {
         for (PersistentPerk perk : PersistentPerk.values()) {
             out.setProperty("perk." + perk.name(), Integer.toString(p.perkLevel(perk)));
         }
+        for (BaseUpgrade upgrade : BaseUpgrade.values()) {
+            out.setProperty("base." + upgrade.name(), Integer.toString(p.baseLevel(upgrade)));
+        }
+        for (StoryRoute route : StoryRoute.values()) {
+            out.setProperty("story.route." + route.name(), Integer.toString(p.routePoints(route)));
+        }
         for (var entry : p.bestScores().entrySet()) {
             out.setProperty("score.level." + entry.getKey(), Integer.toString(entry.getValue()));
+        }
+        for (var entry : p.bestStars().entrySet()) {
+            out.setProperty("stars.level." + entry.getKey(), Integer.toString(entry.getValue()));
         }
         for (var entry : p.dailyBestScores().entrySet()) {
             out.setProperty("score.daily." + entry.getKey(), Integer.toString(entry.getValue()));
         }
+        for (var entry : p.weeklyBestScores().entrySet()) {
+            out.setProperty("score.weekly." + entry.getKey(), Integer.toString(entry.getValue()));
+        }
         out.setProperty("achievements", String.join(",", p.unlockedAchievements()));
+        out.setProperty("codex", String.join(",", p.codexEntries()));
+        out.setProperty("perfect.claimed", p.claimedPerfectRewards().stream().sorted().map(String::valueOf).reduce((a, b) -> a + "," + b).orElse(""));
 
         out.setProperty("stats.played", Integer.toString(p.gamesPlayed()));
         out.setProperty("stats.won", Integer.toString(p.gamesWon()));
@@ -121,6 +217,18 @@ public final class SaveManager {
         p.setSfxVolume(readDouble(in, "settings.sfxVolume", 1.0));
         p.setMusicEnabled(readBoolean(in, "settings.musicEnabled", true));
         p.setFullscreen(readBoolean(in, "settings.fullscreen", true));
+        p.setAnimationSpeed(readDoubleRange(in, "settings.animationSpeed", 1.0, 0.5, 2.5));
+        p.setReducedMotion(readBoolean(in, "settings.reducedMotion", false));
+        p.setScreenShake(readBoolean(in, "settings.screenShake", true));
+        p.setColorblindMode(readBoolean(in, "settings.colorblind", false));
+        p.setHighContrast(readBoolean(in, "settings.highContrast", false));
+        p.setTutorialCompleted(readBoolean(in, "settings.tutorialCompleted", false));
+        p.setAutoHintSeconds(readInt(in, "settings.autoHintSeconds", 0, 0, 30));
+        p.setPlayerAlias(in.getProperty("profile.alias", "Кладовщик"));
+        p.setPlayerId(in.getProperty("profile.id", ""));
+        p.setSelectedEnding(in.getProperty("story.ending", ""));
+        p.setSupplyCredits(readInt(in, "meta.supplyCredits", 0, 0, Integer.MAX_VALUE));
+        p.setEndlessBest(readInt(in, "stats.endlessBest", 0, 0, Integer.MAX_VALUE));
 
         for (BoosterType type : BoosterType.values()) {
             p.setBoosterCount(type, readInt(in, "booster." + type.name(), p.boosterCount(type), 0, 999));
@@ -128,17 +236,36 @@ public final class SaveManager {
         for (PersistentPerk perk : PersistentPerk.values()) {
             p.setPerkLevel(perk, readInt(in, "perk." + perk.name(), 0, 0, perk.maxLevel()));
         }
+        for (BaseUpgrade upgrade : BaseUpgrade.values()) {
+            p.setBaseLevel(upgrade, readInt(in, "base." + upgrade.name(), 0, 0, upgrade.maxLevel()));
+        }
+        for (StoryRoute route : StoryRoute.values()) {
+            int count = readInt(in, "story.route." + route.name(), 0, 0, 99);
+            for (int i = 0; i < count; i++) p.addRoutePoint(route);
+        }
+        Set<CosmeticTheme> themes = new HashSet<>();
+        Arrays.stream(in.getProperty("cosmetic.unlocked", "CLASSIC").split(","))
+                .map(String::trim).forEach(name -> { try { themes.add(CosmeticTheme.valueOf(name)); } catch (RuntimeException ignored) {} });
+        p.replaceUnlockedThemes(themes);
+        try { p.setSelectedTheme(CosmeticTheme.valueOf(in.getProperty("cosmetic.selected", "CLASSIC"))); }
+        catch (RuntimeException ignored) {}
         for (String key : in.stringPropertyNames()) {
             if (key.startsWith("score.level.")) {
                 int level = safeInt(key.substring("score.level.".length()), -1);
                 int score = readInt(in, key, 0, 0, Integer.MAX_VALUE);
                 p.putBestScore(level, score);
+            } else if (key.startsWith("stars.level.")) {
+                int level = safeInt(key.substring("stars.level.".length()), -1);
+                p.putBestStars(level, readInt(in, key, 0, 0, 3));
             } else if (key.startsWith("score.daily.")) {
                 String date = key.substring("score.daily.".length());
                 try {
                     LocalDate.parse(date);
                     p.putDailyBest(date, readInt(in, key, 0, 0, Integer.MAX_VALUE));
                 } catch (RuntimeException ignored) {}
+            } else if (key.startsWith("score.weekly.")) {
+                String period = key.substring("score.weekly.".length());
+                if (!period.isBlank()) p.putWeeklyBest(period, readInt(in, key, 0, 0, Integer.MAX_VALUE));
             }
         }
 
@@ -146,6 +273,14 @@ public final class SaveManager {
         Set<String> unlocked = new HashSet<>();
         Arrays.stream(achievements.split(",")).map(String::trim).filter(s -> !s.isEmpty()).forEach(unlocked::add);
         p.replaceAchievements(unlocked);
+
+        Set<String> codex = new HashSet<>();
+        Arrays.stream(in.getProperty("codex", "").split(",")).map(String::trim).filter(s -> !s.isEmpty()).forEach(codex::add);
+        p.replaceCodex(codex);
+        Set<Integer> perfect = new HashSet<>();
+        Arrays.stream(in.getProperty("perfect.claimed", "").split(",")).map(String::trim).filter(s -> !s.isEmpty())
+                .map(value -> safeInt(value, -1)).filter(value -> value > 0).forEach(perfect::add);
+        p.replaceClaimedPerfectRewards(perfect);
 
         p.setStats(
                 readInt(in, "stats.played", 0, 0, Integer.MAX_VALUE),
@@ -211,6 +346,38 @@ public final class SaveManager {
             double value = Double.parseDouble(p.getProperty(key, Double.toString(fallback)));
             return Double.isFinite(value) ? Math.max(0, Math.min(1, value)) : fallback;
         } catch (NumberFormatException error) { return fallback; }
+    }
+
+    private static double readDoubleRange(Properties p, String key, double fallback, double min, double max) {
+        try {
+            double value = Double.parseDouble(p.getProperty(key, Double.toString(fallback)));
+            return Double.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
+        } catch (NumberFormatException error) { return fallback; }
+    }
+
+    private static String checksum(Properties properties) {
+        TreeMap<String, String> sorted = new TreeMap<>();
+        for (String key : properties.stringPropertyNames()) {
+            if (!key.equals("integrity.checksum")) sorted.put(key, properties.getProperty(key, ""));
+        }
+        StringBuilder canonical = new StringBuilder();
+        sorted.forEach((key, value) -> canonical.append(key).append('=').append(value).append('\n'));
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(canonical.toString().getBytes(StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    private static void verifyChecksum(Properties properties) {
+        int version = safeInt(properties.getProperty("save.version"), 2);
+        if (version < 3) return;
+        String expected = properties.getProperty("integrity.checksum", "");
+        if (expected.isBlank() || !MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
+                checksum(properties).getBytes(StandardCharsets.UTF_8))) {
+            throw new IllegalStateException("Нарушена целостность сохранения");
+        }
     }
 
     private static boolean readBoolean(Properties p, String key, boolean fallback) {

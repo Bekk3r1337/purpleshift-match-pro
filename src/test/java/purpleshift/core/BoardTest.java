@@ -165,6 +165,25 @@ class BoardTest {
         assertTrue(board.findMatches().remove().isEmpty());
     }
 
+    @Test
+    void newSolidObstaclesTakeConfiguredDamage() {
+        Board board = cleanBoard();
+        board.setObstacleForTesting(1, 1, ObstacleType.TRASH_COMPACTOR, 3);
+        for (int c = 0; c < 3; c++) board.setTileForTesting(0, c, TileType.VEST);
+        board.applyMatchResult(board.findMatches(), 1);
+        assertEquals(2, board.getObstacleHealth(1, 1));
+        assertNull(board.get(1, 1));
+    }
+
+    @Test
+    void portalsAndUnstableCellsAreNonBlockingFloorEffects() {
+        assertFalse(ObstacleType.PORTAL.blocksSwap());
+        assertFalse(ObstacleType.PORTAL.blocksGravity());
+        assertTrue(ObstacleType.PORTAL.isFloorEffect());
+        assertTrue(ObstacleType.UNSTABLE_CELL.isFloorEffect());
+        assertFalse(ObstacleType.TAPE_GENERATOR.isFloorEffect());
+    }
+
     private Board cleanBoard() {
         Board board = new Board(8, 8, 1234L);
         board.clearForTesting();

@@ -8,6 +8,8 @@ public enum TileType {
     VEST("Жилет", true, false),
     FORM("Форма", true, false),
     PURPLE_CORE("Фиолетовое ядро", true, false),
+    STORM_CRYSTAL("Кристалл Шторма", true, false),
+    MIRROR_CRATE("Зеркальный груз", true, false),
     DELIVERY_CRATE("Заказ", false, false),
     LINE_HORIZONTAL("Горизонтальная линия", false, true),
     LINE_VERTICAL("Вертикальная линия", false, true),
@@ -27,4 +29,5 @@ public enum TileType {
     public String displayName() { return displayName; }
     public boolean isMatchable() { return matchable; }
     public boolean isSpecial() { return special; }
+    public boolean isRare() { return this == STORM_CRYSTAL || this == MIRROR_CRATE; }
 }

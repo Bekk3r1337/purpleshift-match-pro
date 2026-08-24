@@ -118,7 +118,7 @@ public final class Board {
     private void setObstacle(int row, int col, ObstacleType type, int health) {
         obstacles[row][col] = type;
         obstacleHealth[row][col] = Math.max(1, health);
-        if (type == ObstacleType.DAMAGED_BOX) grid[row][col] = null;
+        if (type.blocksGravity()) grid[row][col] = null;
     }
 
     private void generateBoard() {
@@ -410,7 +410,7 @@ public final class Board {
     private void addRadius(Position origin, int radius, Set<Position> remove) {
         for (int r = origin.row() - radius; r <= origin.row() + radius; r++) {
             for (int c = origin.col() - radius; c <= origin.col() + radius; c++) {
-                if (inBounds(r, c) && (grid[r][c] != null || obstacles[r][c] == ObstacleType.DAMAGED_BOX)) {
+                if (inBounds(r, c) && (grid[r][c] != null || obstacles[r][c].blocksGravity())) {
                     remove.add(new Position(r, c));
                 }
             }
@@ -437,7 +437,7 @@ public final class Board {
         for (Position p : targets) {
             if (!inBounds(p.row(), p.col())) continue;
             ObstacleType obstacle = obstacles[p.row()][p.col()];
-            if (obstacle == ObstacleType.DAMAGED_BOX) {
+            if (obstacle.blocksGravity() && obstacle.isDamageable()) {
                 damageObstacle(p, cleared);
                 continue;
             }
@@ -461,7 +461,8 @@ public final class Board {
             adjacent.add(new Position(p.row(), p.col() + 1));
         }
         for (Position p : adjacent) {
-            if (inBounds(p.row(), p.col()) && obstacles[p.row()][p.col()] == ObstacleType.DAMAGED_BOX) {
+            if (inBounds(p.row(), p.col()) && obstacles[p.row()][p.col()].blocksGravity()
+                    && obstacles[p.row()][p.col()].isDamageable()) {
                 damageObstacle(p, cleared);
             }
         }
@@ -482,7 +483,8 @@ public final class Board {
 
         int removed = removedCount.values().stream().mapToInt(Integer::intValue).sum();
         int clearedCount = cleared.values().stream().mapToInt(Integer::intValue).sum();
-        int gained = (int) Math.round((removed * 10 + clearedCount * 15 + specialsCreated.size() * 20) * multiplier);
+        int rare = removedCount.entrySet().stream().filter(entry -> entry.getKey().isRare()).mapToInt(Map.Entry::getValue).sum();
+        int gained = (int) Math.round((removed * 10 + rare * 25 + clearedCount * 15 + specialsCreated.size() * 20) * multiplier);
         score += gained;
         lastSwapStart = null;
         lastSwapTarget = null;
@@ -492,7 +494,7 @@ public final class Board {
 
     private void damageObstacle(Position p, Map<ObstacleType, Integer> cleared) {
         ObstacleType type = obstacles[p.row()][p.col()];
-        if (type == ObstacleType.NONE || type.isConveyor()) return;
+        if (!type.isDamageable()) return;
         obstacleHealth[p.row()][p.col()]--;
         if (obstacleHealth[p.row()][p.col()] <= 0) {
             obstacles[p.row()][p.col()] = ObstacleType.NONE;
@@ -654,14 +656,22 @@ public final class Board {
     public TurnEvent afterTurn() {
         if (turnsPlayed <= 0 || modifierAppliedTurn == turnsPlayed) return new TurnEvent("", List.of());
         modifierAppliedTurn = turnsPlayed;
+        List<String> messages = new ArrayList<>();
+        List<Position> changed = new ArrayList<>();
+
+        applyPortalEffect(messages, changed);
+        applyUnstableCells(messages, changed);
+        applyTapeGenerators(messages, changed);
+
         if (modifier == LevelModifier.SHIFTING_CONVEYORS) {
             forEachCell((r, c) -> {
                 if (obstacles[r][c] == ObstacleType.CONVEYOR_LEFT) obstacles[r][c] = ObstacleType.CONVEYOR_RIGHT;
                 else if (obstacles[r][c] == ObstacleType.CONVEYOR_RIGHT) obstacles[r][c] = ObstacleType.CONVEYOR_LEFT;
             });
-            return new TurnEvent("Конвейеры сменили направление", List.of());
+            messages.add("Конвейеры сменили направление");
         }
-        if (modifier == LevelModifier.PURPLE_STORM && turnsPlayed % 3 == 0) {
+        if ((modifier == LevelModifier.PURPLE_STORM && turnsPlayed % 3 == 0)
+                || (modifier == LevelModifier.STORM_SURGE && turnsPlayed % 2 == 0)) {
             List<Position> candidates = new ArrayList<>();
             forEachCell((r, c) -> {
                 if (grid[r][c] != null && grid[r][c].isMatchable() && grid[r][c] != TileType.PURPLE_CORE) {
@@ -669,13 +679,12 @@ public final class Board {
                 }
             });
             Collections.shuffle(candidates, random);
-            List<Position> changed = new ArrayList<>();
             for (int i = 0; i < Math.min(2, candidates.size()); i++) {
                 Position p = candidates.get(i);
-                grid[p.row()][p.col()] = TileType.PURPLE_CORE;
+                grid[p.row()][p.col()] = modifier == LevelModifier.STORM_SURGE ? TileType.STORM_CRYSTAL : TileType.PURPLE_CORE;
                 changed.add(p);
             }
-            return new TurnEvent("Шторм создал фиолетовые ядра", List.copyOf(changed));
+            messages.add("Шторм создал фиолетовые ядра");
         }
         if (modifier == LevelModifier.FRAGILE_CARGO && turnsPlayed % 4 == 0) {
             List<Position> candidates = new ArrayList<>();
@@ -685,10 +694,100 @@ public final class Board {
             if (!candidates.isEmpty()) {
                 Position p = candidates.get(random.nextInt(candidates.size()));
                 setObstacle(p.row(), p.col(), ObstacleType.TAPE, 1);
-                return new TurnEvent("Хрупкий груз снова затянуло скотчем", List.of(p));
+                messages.add("Хрупкий груз снова затянуло скотчем");
+                changed.add(p);
             }
         }
-        return new TurnEvent("", List.of());
+        if (modifier == LevelModifier.LOCKDOWN && turnsPlayed % 5 == 0) {
+            List<Position> candidates = new ArrayList<>();
+            forEachCell((r, c) -> {
+                if (obstacles[r][c] == ObstacleType.NONE && grid[r][c] != null) candidates.add(new Position(r, c));
+            });
+            if (!candidates.isEmpty()) {
+                Position p = candidates.get(random.nextInt(candidates.size()));
+                setObstacle(p.row(), p.col(), ObstacleType.LOCK, 1);
+                messages.add("Протокол заблокировал новую ячейку");
+                changed.add(p);
+            }
+        }
+        if (modifier == LevelModifier.BOSS_SHIFT && turnsPlayed % 4 == 0) {
+            List<Position> candidates = new ArrayList<>();
+            forEachCell((r, c) -> {
+                if (obstacles[r][c] == ObstacleType.NONE && grid[r][c] != null) candidates.add(new Position(r, c));
+            });
+            Collections.shuffle(candidates, random);
+            int count = turnsPlayed >= 12 ? 2 : 1;
+            for (int i = 0; i < Math.min(count, candidates.size()); i++) {
+                Position p = candidates.get(i);
+                setObstacle(p.row(), p.col(), turnsPlayed >= 8 ? ObstacleType.LOCK : ObstacleType.TAPE, 1);
+                changed.add(p);
+            }
+            if (!candidates.isEmpty()) messages.add(turnsPlayed >= 12 ? "Босс перешёл в третью фазу" : "Босс усилил защиту");
+        }
+        if (modifier == LevelModifier.PROCEDURAL_RIFT && turnsPlayed % 3 == 0) {
+            int event = random.nextInt(3);
+            if (event == 0) {
+                placeRandomSpecial(random.nextBoolean() ? TileType.BOMB : TileType.LINE_VERTICAL);
+                messages.add("Разлом создал спецфишку");
+            } else if (event == 1) {
+                addMoves(1);
+                messages.add("Разлом вернул один ход");
+            } else {
+                List<Position> candidates = new ArrayList<>();
+                forEachCell((r, c) -> { if (grid[r][c] != null && grid[r][c].isMatchable()) candidates.add(new Position(r, c)); });
+                if (!candidates.isEmpty()) {
+                    Position p = candidates.get(random.nextInt(candidates.size()));
+                    grid[p.row()][p.col()] = TileType.MIRROR_CRATE;
+                    changed.add(p);
+                    messages.add("Разлом создал зеркальный груз");
+                }
+            }
+        }
+        return new TurnEvent(String.join(". ", messages), List.copyOf(new LinkedHashSet<>(changed)));
+    }
+
+    private void applyPortalEffect(List<String> messages, List<Position> changed) {
+        List<Position> portals = new ArrayList<>();
+        forEachCell((r, c) -> { if (obstacles[r][c] == ObstacleType.PORTAL && grid[r][c] != null) portals.add(new Position(r, c)); });
+        if (portals.size() < 2) return;
+        Position first = portals.get(0);
+        Position second = portals.get(1);
+        swapCells(first, second);
+        changed.add(first);
+        changed.add(second);
+        messages.add("Порталы переместили груз");
+    }
+
+    private void applyUnstableCells(List<String> messages, List<Position> changed) {
+        if (turnsPlayed % 2 != 0) return;
+        int before = changed.size();
+        forEachCell((r, c) -> {
+            if (obstacles[r][c] == ObstacleType.UNSTABLE_CELL && grid[r][c] != null
+                    && grid[r][c] != TileType.DELIVERY_CRATE) {
+                grid[r][c] = randomBasic();
+                changed.add(new Position(r, c));
+            }
+        });
+        if (changed.size() > before) messages.add("Нестабильные клетки изменились");
+    }
+
+    private void applyTapeGenerators(List<String> messages, List<Position> changed) {
+        if (turnsPlayed % 3 != 0) return;
+        List<Position> generators = new ArrayList<>();
+        forEachCell((r, c) -> { if (obstacles[r][c] == ObstacleType.TAPE_GENERATOR) generators.add(new Position(r, c)); });
+        for (Position generator : generators) {
+            List<Position> around = List.of(
+                    new Position(generator.row() - 1, generator.col()), new Position(generator.row() + 1, generator.col()),
+                    new Position(generator.row(), generator.col() - 1), new Position(generator.row(), generator.col() + 1));
+            List<Position> candidates = around.stream().filter(p -> inBounds(p.row(), p.col()))
+                    .filter(p -> obstacles[p.row()][p.col()] == ObstacleType.NONE && grid[p.row()][p.col()] != null).toList();
+            if (!candidates.isEmpty()) {
+                Position p = candidates.get(random.nextInt(candidates.size()));
+                setObstacle(p.row(), p.col(), ObstacleType.TAPE, 1);
+                changed.add(p);
+            }
+        }
+        if (!generators.isEmpty()) messages.add("Генератор выпустил скотч");
     }
 
     public record TurnEvent(String message, List<Position> changed) {}
