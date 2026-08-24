@@ -1,5 +1,6 @@
 plugins {
     application
+    id("org.openjfx.javafxplugin") version "0.1.0"
 }
 
 group = "io.github.bekk3r1337"
@@ -10,9 +11,7 @@ base {
 }
 
 repositories {
-    maven {
-        url = uri("https://repo1.maven.org/maven2")
-    }
+    mavenCentral()
 }
 
 java {
@@ -29,16 +28,12 @@ sourceSets {
     }
 }
 
+javafx {
+    version = "21.0.2"
+    modules = listOf("javafx.controls", "javafx.media")
+}
+
 dependencies {
-    val javafxVersion = "21.0.2"
-    val osName = System.getProperty("os.name").lowercase()
-    val platform = when {
-        osName.contains("win") -> "win"
-        osName.contains("mac") -> "mac"
-        else -> "linux"
-    }
-    implementation("org.openjfx:javafx-controls:$javafxVersion:$platform")
-    implementation("org.openjfx:javafx-media:$javafxVersion:$platform")
     testImplementation(platform("org.junit:junit-bom:5.10.2"))
     testImplementation("org.junit.jupiter:junit-jupiter")
 }
